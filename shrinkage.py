@@ -52,6 +52,13 @@ COST_SOURCES = {
 
 FREQUENCIES = ["Week", "Maand", "Kwartaal", "Jaar"]
 
+# Diefstal/overval is geen operationele derving maar een veiligheidsincident:
+# één vaste naam, en apart zichtbaar in KPI's en grafieken.
+THEFT_REASON = "Theft / Robbery"
+THEFT_LABEL = "Diefstal / overval"
+OTHER_LABEL = "Overige derving"
+_THEFT_PATTERN = re.compile(r"theft|robbery|diefstal|overval|stolen|gestolen", re.IGNORECASE)
+
 
 # -----------------------------------------------------------------------------
 # Formatteren
@@ -131,6 +138,11 @@ def parse_dates(series: pd.Series) -> pd.Series:
     return pd.to_datetime(s, format="mixed", dayfirst=dayfirst, errors="coerce")
 
 
+def canonical_reason(reason: str) -> str:
+    """Breng alle varianten van diefstal/overval terug naar THEFT_REASON."""
+    return THEFT_REASON if _THEFT_PATTERN.search(reason) else reason
+
+
 def normalize(df: pd.DataFrame) -> pd.DataFrame:
     """Hernoem kolommen, vul ontbrekende kolommen aan en zet types goed."""
     df = df.rename(columns=RENAME_MAP)
@@ -148,6 +160,11 @@ def normalize(df: pd.DataFrame) -> pd.DataFrame:
     for col in ["Employee", "Department", "Product", "Reason"]:
         df[col] = df[col].replace("", None)
         df[col] = df[col].where(df[col].isna(), df[col].astype(str).str.strip())
+
+    # Schrijfwijzen als 'theft/robbery' of 'Theft / Robbery' → één reden
+    df["Reason"] = df["Reason"].map(canonical_reason, na_action="ignore")
+    df["IsTheft"] = df["Reason"].eq(THEFT_REASON)
+    df["Categorie"] = df["IsTheft"].map({True: THEFT_LABEL, False: OTHER_LABEL})
 
     df["Quantity"] = parse_money(df["Quantity"])
     df["Kostprijs"] = parse_money(df["Kostprijs"])
@@ -210,10 +227,15 @@ def filter_frame(df: pd.DataFrame, start_d: date, end_d: date,
     return df.loc[mask].copy()
 
 
-def aggregate(frame: pd.DataFrame, by: str) -> pd.DataFrame:
+def aggregate(frame: pd.DataFrame, by: str | list[str]) -> pd.DataFrame:
     """Som van TotaalKost en aantal meldingen per groep."""
     return (
         frame.groupby(by, dropna=True)
         .agg(TotaalKost=("TotaalKost", "sum"), Aantal=("TotaalKost", "size"))
         .reset_index()
     )
+
+
+def aggregate_by_category(frame: pd.DataFrame, by: str) -> pd.DataFrame:
+    """Zoals aggregate(), maar uitgesplitst naar Categorie (diefstal vs. overig)."""
+    return aggregate(frame, [by, "Categorie"])

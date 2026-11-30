@@ -11,7 +11,11 @@ from google.oauth2.service_account import Credentials
 from shrinkage import (
     COST_SOURCES,
     FREQUENCIES,
+    OTHER_LABEL,
+    THEFT_LABEL,
+    THEFT_REASON,
     aggregate,
+    aggregate_by_category,
     assign_total_cost,
     delta_text,
     euro,
@@ -91,11 +95,12 @@ def load_data() -> pd.DataFrame:
     return normalize(df)
 
 
-def kpi_with_delta(container, label: str, current_val: float, prev_val: float, money: bool):
+def kpi_with_delta(container, label: str, current_val: float, prev_val: float, money: bool,
+                   help: str | None = None):
     value_txt = euro(current_val) if money else fmt_int(current_val)
     # 🔴⬆️ rood bij stijging, 🟢⬇️ groen bij daling
     container.metric(label, value_txt, delta=delta_text(current_val, prev_val, money),
-                     delta_color="inverse")
+                     delta_color="inverse", help=help)
 
 
 try:
@@ -183,12 +188,19 @@ prev_df = assign_total_cost(prev_df, kost_bron)
 # -----------------------------------------------------------------------------
 # 5) KPI's + benchmark (delta)
 # -----------------------------------------------------------------------------
-c1, c2, c3, c4 = st.columns(4)
-kpi_with_delta(c1, "Totale derving (EUR)", float(now_df["TotaalKost"].sum()),
+current_cost = float(now_df["TotaalKost"].sum())
+theft_cost = float(now_df.loc[now_df["IsTheft"], "TotaalKost"].sum())
+theft_share = f"{theft_cost / current_cost:.0%} van de totale derving" if current_cost else None
+
+c1, c2, c3, c4, c5 = st.columns(5)
+kpi_with_delta(c1, "Totale derving (EUR)", current_cost,
                float(prev_df["TotaalKost"].sum()), money=True)
-kpi_with_delta(c2, "Aantal meldingen", len(now_df), len(prev_df), money=False)
-c3.metric("Unieke winkels", f"{now_df['Department'].nunique()}")
-c4.metric("Unieke producten", f"{now_df['Product'].nunique()}")
+kpi_with_delta(c2, f"{THEFT_LABEL} (EUR)", theft_cost,
+               float(prev_df.loc[prev_df["IsTheft"], "TotaalKost"].sum()), money=True,
+               help=f"Meldingen met reden '{THEFT_REASON}'. " + (theft_share or ""))
+kpi_with_delta(c3, "Aantal meldingen", len(now_df), len(prev_df), money=False)
+c4.metric("Unieke winkels", f"{now_df['Department'].nunique()}")
+c5.metric("Unieke producten", f"{now_df['Product'].nunique()}")
 
 st.caption(
     f"Benchmark vs. vorige periode: {prev_start.strftime('%d-%m-%Y')} t/m {prev_end.strftime('%d-%m-%Y')} "
@@ -218,16 +230,33 @@ def _csv(frame: pd.DataFrame) -> bytes:
     return frame.to_csv(index=False).encode("utf-8-sig")
 
 
+THEFT_COLOR = "#A50F15"  # donkerrood: duidelijk anders dan het koraal van "Per reason"
+
+
+def _category_color(other_color: str) -> alt.Color:
+    """Diefstal/overval altijd rood, overige derving in de kleur van het tabblad."""
+    return alt.Color(
+        "Categorie:N",
+        scale=alt.Scale(domain=[OTHER_LABEL, THEFT_LABEL], range=[other_color, THEFT_COLOR]),
+        legend=alt.Legend(title=None, orient="top"),
+    )
+
+
 def bar_tab(dim: str, title: str, color: str, file_name: str):
     data = aggregate(now_df, dim).sort_values(y_col, ascending=False)
+    theft = aggregate(now_df[now_df["IsTheft"]], dim).set_index(dim)["TotaalKost"]
+    data["Waarvan diefstal/overval"] = data[dim].map(theft).fillna(0.0)
+    # Per categorie gestapeld, zodat zichtbaar is welk deel diefstal/overval is
+    stacked = aggregate_by_category(now_df, dim)
     chart = (
-        alt.Chart(data)
+        alt.Chart(stacked)
         .mark_bar()
         .encode(
-            y=alt.Y(f"{dim}:N", sort="-x", title=title),
-            x=alt.X(f"{y_col}:Q", title=y_title),
-            tooltip=_tooltip(dim, "N", title),
-            color=alt.value(color),
+            y=alt.Y(f"{dim}:N", sort=data[dim].tolist(), title=title),
+            x=alt.X(f"{y_col}:Q", title=y_title, stack="zero"),
+            tooltip=_tooltip(dim, "N", title) + [alt.Tooltip("Categorie:N")],
+            color=_category_color(color),
+            order=alt.Order("Categorie:N", sort="descending"),
         )
         .properties(height=max(300, 28 * len(data)))
     )
@@ -241,15 +270,26 @@ def bar_tab(dim: str, title: str, color: str, file_name: str):
 
 
 with tab1:
-    agg = aggregate(make_period_col(now_df, freq_key), "Period").sort_values("Period")
+    period_df = make_period_col(now_df, freq_key)
+    agg = aggregate(period_df, "Period").sort_values("Period")
+    # Totaal + aparte lijn voor diefstal/overval (0 in perioden zonder diefstal)
+    theft = (
+        aggregate(period_df[period_df["IsTheft"]], "Period")
+        .set_index("Period").reindex(agg["Period"], fill_value=0).reset_index()
+    )
+    lines = pd.concat([agg.assign(Reeks="Totaal"), theft.assign(Reeks=THEFT_LABEL)])
     chart = (
-        alt.Chart(agg)
+        alt.Chart(lines)
         .mark_line(point=True)
         .encode(
             x=alt.X("Period:T", title=freq_key),
             y=alt.Y(f"{y_col}:Q", title=y_title),
-            tooltip=_tooltip("Period", "T", freq_key),
-            color=alt.value("#6A5ACD"),
+            tooltip=_tooltip("Period", "T", freq_key) + [alt.Tooltip("Reeks:N")],
+            color=alt.Color(
+                "Reeks:N",
+                scale=alt.Scale(domain=["Totaal", THEFT_LABEL], range=["#6A5ACD", THEFT_COLOR]),
+                legend=alt.Legend(title=None, orient="top"),
+            ),
         )
         .properties(height=350)
     )

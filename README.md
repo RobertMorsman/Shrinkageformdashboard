@@ -24,6 +24,14 @@ optioneel `Totale kost/Total Cost/Totaal`.
 Datums mogen `dd-mm-jjjj`, `jjjj-mm-dd` of (ondubbelzinnig) `mm/dd/jjjj` zijn.
 Bedragen mogen `€ 1.234,56` of `1,234.56` zijn.
 
+### Diefstal / overval
+
+De reden **`Theft / Robbery`** wordt apart getoond: een eigen KPI met vergelijking
+t.o.v. de vorige periode, een rode lijn in de grafiek per periode, een rood deel
+in de gestapelde balken per winkel en een rode balk per reden. Varianten in
+schrijfwijze (`theft/robbery`, `Theft`, `Robbery`, `Diefstal`, `Overval`) worden
+samengevoegd tot `Theft / Robbery`.
+
 ## Credentials
 
 De sheet moet gedeeld zijn met het e-mailadres van het service-account.

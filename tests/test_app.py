@@ -15,6 +15,8 @@ RECORDS = [
      "Quantity": 1, "Reason": "Breakage", "Cost price": "1,50"},
     {"Date": "20-10-2025", "Employee": "Di", "Department": "Store A", "Product": "Lid",
      "Quantity": 3, "Reason": "Breakage", "Cost price": "0,50"},
+    {"Date": "25-10-2025", "Employee": "Ed", "Department": "Store B", "Product": "Bonbon",
+     "Quantity": 10, "Reason": "Theft / Robbery", "Cost price": "20,00"},
 ]
 
 
@@ -35,9 +37,18 @@ def test_app_renders_with_data():
     assert not at.exception, at.exception
     assert not at.error, [e.value for e in at.error]
     labels = [m.label for m in at.metric]
-    assert labels == ["Totale derving (EUR)", "Aantal meldingen", "Unieke winkels", "Unieke producten"]
-    assert at.metric[0].value == "€ 5,00"
-    assert at.metric[1].value == "3"
+    assert labels == ["Totale derving (EUR)", "Diefstal / overval (EUR)", "Aantal meldingen",
+                      "Unieke winkels", "Unieke producten"]
+    assert at.metric[0].value == "€ 25,00"
+    assert at.metric[1].value == "€ 20,00"
+    assert at.metric[2].value == "4"
+    assert "Theft / Robbery" in at.multiselect[1].options
+
+
+def test_app_without_theft_rows():
+    at = _run(RECORDS[:3])
+    assert not at.exception, at.exception
+    assert at.metric[1].value == "€ 0,00"
 
 
 @pytest.mark.parametrize("freq", ["Week", "Kwartaal", "Jaar"])
@@ -47,7 +58,7 @@ def test_app_switch_frequency_and_metric(freq):
     at.radio[1].set_value("Aantal meldingen").run()
     at.radio[0].set_value("berekend").run()
     assert not at.exception, at.exception
-    assert at.metric[0].value == "€ 9,00"
+    assert at.metric[0].value == "€ 209,00"
 
 
 def test_app_partial_date_range_does_not_crash():

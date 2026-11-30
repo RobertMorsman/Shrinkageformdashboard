@@ -4,8 +4,13 @@ import pandas as pd
 import pytest
 
 from shrinkage import (
+    OTHER_LABEL,
+    THEFT_LABEL,
+    THEFT_REASON,
     aggregate,
+    aggregate_by_category,
     assign_total_cost,
+    canonical_reason,
     delta_text,
     euro,
     filter_frame,
@@ -141,3 +146,30 @@ def test_aggregate():
     assert by_reason.loc["Breakage", "TotaalKost"] == pytest.approx(3.0)
     assert by_reason.loc["Breakage", "Aantal"] == 2
     assert by_reason.loc["Expiration date", "Aantal"] == 1
+
+
+@pytest.mark.parametrize("raw", ["Theft / Robbery", "theft/robbery", "Theft", "Robbery", "Diefstal", "Overval"])
+def test_theft_variants_are_merged(raw):
+    assert canonical_reason(raw) == THEFT_REASON
+
+
+def test_non_theft_reason_unchanged():
+    assert canonical_reason("Breakage / Packaging damaged") == "Breakage / Packaging damaged"
+
+
+def test_normalize_flags_theft():
+    raw = _raw_sheet()
+    raw.loc[1, "Reason"] = "theft/robbery"
+    df = normalize(raw)
+    assert df["Reason"].tolist() == ["Expiration date", THEFT_REASON, "Breakage"]
+    assert df["IsTheft"].tolist() == [False, True, False]
+    assert df["Categorie"].tolist() == [OTHER_LABEL, THEFT_LABEL, OTHER_LABEL]
+
+
+def test_aggregate_by_category():
+    raw = _raw_sheet()
+    raw.loc[1, "Reason"] = "Theft / Robbery"
+    df = assign_total_cost(normalize(raw), "kostprijs")
+    out = aggregate_by_category(df, "Department").set_index(["Department", "Categorie"])
+    assert out.loc[("Store B", THEFT_LABEL), "TotaalKost"] == pytest.approx(1.5)
+    assert out.loc[("Store A", OTHER_LABEL), "TotaalKost"] == pytest.approx(3.0)
